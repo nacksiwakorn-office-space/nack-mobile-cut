@@ -1,0 +1,2 @@
+Fonts: SIL Open Font License 1.1 (fonts/OFL.txt, fonts/COPYRIGHTS.txt)
+Speech model (downloaded at run time, not included): Typhoon ASR Edge by SCB 10X / Typhoon, ONNX conversion from the npm package asr-thai-js 0.1.2, CC BY-SA 4.0. Not affiliated with or endorsed by SCB 10X.
