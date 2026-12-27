@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Phone jump-cut kit. Work files go to ./mc_work
 setup | listen VIDEO | build VIDEO EDIT [OUT] | check VIDEO
-style [key=value ...] | samples VIDEO [HEADLINE] | fonts | preview VIDEO EDIT | pack"""
+style [key=value ...] | samples VIDEO [HEADLINE] | fonts | match IMAGE "TEXT" [L,T,R,B in %] | preview VIDEO EDIT | pack"""
 import sys, os, re, json, shutil, subprocess, hashlib, io, tarfile, difflib, math
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE); import look; WK = os.path.abspath("mc_work"); FPS = 30; LIMIT_MB = 28
 MODEL_URL = "https://registry.npmjs.org/asr-thai-js/-/asr-thai-js-0.1.2.tgz"
@@ -201,20 +201,31 @@ def grid(ims, n, out):
     for i, im in enumerate(ims): sh.paste(im, (i % n * w, i // n * h))
     sh.save(out, quality=88); say("ภาพ:", out)
 def samples(v, head):
-    """every preset on the user's own picture"""
-    need("PIL", "pillow"); os.makedirs(WK, exist_ok=True); ff = ffmpeg(); W, H = still(ff, v); ims = []
+    """every preset on the user's own picture, 12 to a page"""
+    need("PIL", "pillow"); os.makedirs(WK, exist_ok=True); ff = ffmpeg(); W, H = still(ff, v); V = H > W; w, h = (540, round(540 * H / W)) if V else (854, round(854 * H / W))
+    from PIL import Image; from concurrent.futures import ThreadPoolExecutor
+    Image.open(f"{WK}/still.png").resize((w, h)).save(f"{WK}/small.png"); J = []
     for p, (l, th, _) in look.PRESETS.items():
-        A = look.Ass(W, H, {"preset": p}, WK); A.text("head", head or ["พาดหัวของคุณ", "อยู่*ตรงนี้*"], 0, 9, 4); A.text("sub", ["ซับหน้าตา*แบบนี้*"], 0, 9, 0); A.label(f"{l} {th}")
-        ims.append(burn(ff, A, "still.png", "sample").resize((432, round(432 * H / W)) if H > W else (640, round(640 * H / W))))
-    grid(ims, 3 if H > W else 2, f"{WK}/samples.jpg")
+        A = look.Ass(w, h, {"preset": p}, WK); A.text("head", head or ["พาดหัวของคุณ", "อยู่*ตรงนี้*"], 0, 9, 4); A.text("sub", ["ซับหน้าตา*แบบนี้*"], 0, 9, 0); A.label(f"{l} {th}"); A.save(WK); J.append((A, "sample_" + p))
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 2)) as ex: ims = list(ex.map(lambda a: burn(ff, a[0], "small.png", a[1]), J))
+    for i in range(0, len(ims), 12): grid(ims[i:i + 12], 3 if V else 2, f"{WK}/samples-{i // 12 + 1}.jpg")
 def fonts():
-    need("PIL", "pillow"); os.makedirs(WK, exist_ok=True); ff = ffmpeg(); from PIL import Image; k = list(look.FONTS); W, H = 1400, 96 * math.ceil(len(k) / 2) + 20
-    Image.new("RGB", (W, H), "#1c1c1e").save(f"{WK}/bg.png"); A = look.Ass(W, H, {"preset": "clean"}, WK); ref = look.meta(look.fontfile("kanit", "bold", WK)); A.used[look.fontfile("kanit", "bold", WK)] = ref
-    for i, n in enumerate(k):
-        p = look.fontfile(n, "bold", WK); m = look.meta(p); A.used[p] = m; x = 24 + (i % 2) * W // 2; y = 20 + i // 2 * 96
-        for t, f, q, yy, c in ((f"{i+1}. {look.FONTS[n]}", ref, 17, y + 14, "&H9A9A9A&"), ("เริ่มวันนี้ ดีที่สุด 123 Aa", m, 42 * ref["x"] / m["x"], y + 70, "&HFFFFFF&")):
-            fs = q * (f["asc"] + f["desc"]); A.ev.append(f"Dialogue: 0,0:00:00.00,0:00:09.00,D,,0,0,0,,{{\\an4\\fn{f['full']}\\fs{fs:.1f}\\pos({x},{yy - f['asc']*q + fs/2:.1f})\\1c{c}}}{t}")
-    burn(ff, A, "bg.png", "fonts").save(f"{WK}/fonts.png"); say("ภาพ:", f"{WK}/fonts.png"); [say(f"{i+1} {n} : {look.FONTS[n]}") for i, n in enumerate(k)]
+    """the font stock, 32 to a page"""
+    need("PIL", "pillow"); os.makedirs(WK, exist_ok=True); ff = ffmpeg(); from PIL import Image; K = list(look.FONTS); rp = look.fontfile("kanit", "bold", WK); ref = look.meta(rp)
+    for g in range(0, len(K), 32):
+        k = K[g:g + 32]; W, H = 1400, 96 * math.ceil(len(k) / 2) + 20; n = g // 32 + 1; Image.new("RGB", (W, H), "#1c1c1e").save(f"{WK}/bg.png"); A = look.Ass(W, H, {"preset": "clean"}, WK); A.used[rp] = ref
+        for i, f0 in enumerate(k):
+            p = look.fontfile(f0, "bold", WK); m = look.meta(p); A.used[p] = m; x = 24 + (i % 2) * W // 2; y = 20 + i // 2 * 96
+            for t, f, q, yy, c in ((f"{g+i+1}. {look.FONTS[f0]}", ref, 17, y + 14, "&H9A9A9A&"), ("เริ่มวันนี้ ดีที่สุด 123 Aa", m, 42 * ref["x"] / m["x"], y + 70, "&HFFFFFF&")):
+                fs = q * (f["asc"] + f["desc"]); A.ev.append(f"Dialogue: 0,0:00:00.00,0:00:09.00,D,,0,0,0,,{{\\an4\\fn{f['full']}\\fs{fs:.1f}\\pos({x},{yy - f['asc']*q + fs/2:.1f})\\1c{c}}}{t}")
+        burn(ff, A, "bg.png", "fonts").save(f"{WK}/fonts-{n}.png"); say("ภาพ:", f"{WK}/fonts-{n}.png")
+    [say(f"{i+1} {n} : {look.FONTS[n]}") for i, n in enumerate(K)]
+def match(img, text, box):
+    """fonts closest to the lettering in a screenshot"""
+    need("PIL", "pillow"); need("numpy", "numpy"); os.makedirs(WK, exist_ok=True); import match as mt; ff = ffmpeg(); L = mt.match(img, text, WK, lambda *a: burn(ff, *a), box)
+    for i, (s, k, w, _) in enumerate(L): say(f"{i+1}. {k} weight={w}  เหมือน {s*100:.0f}/100  {look.FONTS[k]}")
+    say("ภาพ:", f"{WK}/match.png", "(บนสุดคือภาพที่แนบมา)")
+    if L[0][0] < .85: say("!! ไม่ชัวร์ว่าใช่ฟอนต์เดียวกัน อาจไม่มีในสต็อก หรือครอปไม่พอดี เปิดดูภาพแล้วเลือกตัวที่เหมือนที่สุดเอง")
 def preview(v, edit):
     """quick still of the current style with the real headline and first subtitle"""
     need("PIL", "pillow"); os.makedirs(WK, exist_ok=True); ff = ffmpeg(); W, H = still(ff, v); head, R = parse(edit); D, _ = style_now(); A = look.Ass(W, H, D, WK)
@@ -315,6 +326,12 @@ def main(a):
     elif c == "style": style(a[1:])
     elif c == "samples" and n >= 2: samples(a[1], [t.strip() for t in a[2].split(" / ")] if n > 2 else None)
     elif c == "fonts": fonts()
+    elif c == "match" and n >= 3:
+        try: b = [float(x) for x in a[3].split(",")] if n > 3 else None
+        except ValueError: b = []
+        if b is not None and (len(b) != 4 or not (0 <= b[0] < b[2] <= 100 and 0 <= b[1] < b[3] <= 100)): sys.exit("กรอบเป็น % ของภาพ: ซ้าย,บน,ขวา,ล่าง เช่น 10,40,90,55")
+        if not os.path.isfile(a[1]): sys.exit(f"ไม่เจอภาพ {a[1]}")
+        match(a[1], a[2], b)
     elif c == "preview" and n == 3: preview(a[1], a[2])
     elif c == "pack": pack()
     else: sys.exit(__doc__)
